@@ -14,25 +14,24 @@ public struct TextLine: Sendable {
 
 /// 依版面位置決定閱讀順序（支援雙欄）並還原段落。
 public enum PageLayout {
-    /// 回傳以換行分隔段落的文字。
-    public static func text(from lines: [TextLine], language: LessonLanguage) -> String {
+    /// 回傳以換行分隔段落的文字。中英文混排時，語言改變處會分段。
+    public static func text(from lines: [TextLine]) -> String {
         let blocks = readingOrder(lines)
-        return TextJoiner.joinPages(blocks.map { paragraphs(in: $0, language: language) }, language: language)
+        return blocks.map(paragraphs).joined(separator: "\n")
     }
 
-    /// 遞迴切割版面：先找直向空白（分欄），再找大的橫向空白（標題與內文）。
+    /// 找出頁面上最大的並排區域，上方、左欄、右欄、下方依序閱讀，並遞迴處理。
     static func readingOrder(_ lines: [TextLine]) -> [[TextLine]] {
-        if let (left, right) = splitColumns(lines) { return readingOrder(left) + readingOrder(right) }
-        // 橫向切割只在能露出分欄時才採用，否則保留整塊，交給段落判斷。
+        guard !lines.isEmpty else { return [] }
         let sorted = lines.sorted { $0.box.midY < $1.box.midY }
-        for cut in 1..<max(sorted.count, 1) {
-            let top = Array(sorted[..<cut]), bottom = Array(sorted[cut...])
-            guard top.map(\.box.maxY).max()! <= bottom.map(\.box.minY).min()! + 0.002 else { continue }
-            if splitColumns(bottom) != nil || splitColumns(top) != nil {
-                return readingOrder(top) + readingOrder(bottom)
+        for count in stride(from: sorted.count, through: 6, by: -1) {
+            for start in 0...(sorted.count - count) {
+                guard let (left, right) = splitColumns(Array(sorted[start..<(start + count)])) else { continue }
+                return readingOrder(Array(sorted[..<start])) + readingOrder(left) + readingOrder(right)
+                    + readingOrder(Array(sorted[(start + count)...]))
             }
         }
-        return lines.isEmpty ? [] : [rows(sorted)]
+        return [rows(sorted)]
     }
 
     private static func splitColumns(_ lines: [TextLine]) -> (left: [TextLine], right: [TextLine])? {
@@ -45,7 +44,9 @@ public enum PageLayout {
                 // 兩側必須上下重疊，才是並排的欄位。
                 let overlap = min(left.map(\.box.maxY).max()!, right.map(\.box.maxY).max()!)
                     - max(left.map(\.box.minY).min()!, right.map(\.box.minY).min()!)
-                if overlap > 0 { return (left, right) }
+                // 太窄的多半是表格（例如單字與中文），不是課文欄位。
+                let widths = [left, right].map { median($0.map(\.box.width)) }
+                if overlap > 0, widths.allSatisfy({ $0 > 0.2 }) { return (left, right) }
             }
             edge = max(edge, sorted[i].box.maxX)
         }
@@ -71,7 +72,7 @@ public enum PageLayout {
         }
     }
 
-    private static func paragraphs(in lines: [TextLine], language: LessonLanguage) -> String {
+    private static func paragraphs(in lines: [TextLine]) -> String {
         guard let first = lines.first else { return "" }
         let height = median(lines.map(\.box.height))
         let gap = median(zip(lines, lines.dropFirst()).map { $1.box.minY - $0.box.maxY })
@@ -84,14 +85,20 @@ public enum PageLayout {
             let sizeChange = max(previous.box.height, line.box.height) > min(previous.box.height, line.box.height) * 1.45
             let indented = line.box.minX - left > height * 0.8 && previous.box.minX - left < height * 0.5
             let previousEndedShort = right - previous.box.maxX > height * 3
+            // 明顯沒寫滿的一行：標題或條目
+            let standsAlone = right - previous.box.maxX > (right - left) * 0.35
             let ended = TextJoiner.endsSentence(previous.text)
-            if bigGap || (sizeChange && previousEndedShort) || (ended && (indented || previousEndedShort)) {
+            let languageChange = previous.text.isMostlyChinese != line.text.isMostlyChinese
+            let vocabulary = PageSorter.isVocabularyEntry(previous.text) || PageSorter.isVocabularyEntry(line.text)
+            if bigGap || standsAlone || languageChange || vocabulary || (sizeChange && previousEndedShort) || (ended && (indented || previousEndedShort)) {
                 result.append([line.text])
             } else {
                 result[result.count - 1].append(line.text)
             }
         }
-        return result.map { TextJoiner.join($0, language: language) }.joined(separator: "\n")
+        return result
+            .map { TextJoiner.join($0, language: $0[0].isMostlyChinese ? .chinese : .english) }
+            .joined(separator: "\n")
     }
 
     private static func median(_ values: [CGFloat]) -> CGFloat {

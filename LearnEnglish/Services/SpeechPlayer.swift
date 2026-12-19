@@ -11,6 +11,7 @@ final class SpeechPlayer: NSObject, AVSpeechSynthesizerDelegate {
     @ObservationIgnored private var queue: [SentencePair] = []
     @ObservationIgnored private var current: AVSpeechUtterance?
     @ObservationIgnored private var rate = AVSpeechUtteranceDefaultSpeechRate
+    @ObservationIgnored private var voice: AVSpeechSynthesisVoice?
 
     var isPlaying: Bool { currentID != nil }
 
@@ -23,7 +24,8 @@ final class SpeechPlayer: NSObject, AVSpeechSynthesizerDelegate {
         stop()
         // 靜音模式下仍可播放
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .spokenAudio)
-        rate = AVSpeechUtteranceDefaultSpeechRate * (slow ? 0.75 : 1)
+        rate = AVSpeechUtteranceDefaultSpeechRate * (slow ? 0.78 : 0.95)
+        voice = VoiceCatalog.current()
         queue = pairs.filter { !$0.english.isEmpty }
         playNext()
     }
@@ -43,9 +45,10 @@ final class SpeechPlayer: NSObject, AVSpeechSynthesizerDelegate {
         }
         let pair = queue.removeFirst()
         let utterance = AVSpeechUtterance(string: pair.english)
-        utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+        utterance.voice = voice
         utterance.rate = rate
-        utterance.postUtteranceDelay = 0.3
+        // 句與句之間留一點換氣的空檔
+        utterance.postUtteranceDelay = 0.45
         current = utterance
         currentID = pair.id
         synthesizer.speak(utterance)

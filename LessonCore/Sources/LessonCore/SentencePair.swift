@@ -7,12 +7,15 @@ public struct SentencePair: Codable, Hashable, Identifiable, Sendable {
     public var chinese: String
     /// 對齊時信心不足，建議使用者確認。
     public var needsReview: Bool
+    /// AI 修正前的辨識原文；未修正時為 nil。
+    public var originalEnglish: String?
 
-    public init(id: UUID = UUID(), english: String, chinese: String, needsReview: Bool = false) {
+    public init(id: UUID = UUID(), english: String, chinese: String, needsReview: Bool = false, originalEnglish: String? = nil) {
         self.id = id
         self.english = english
         self.chinese = chinese
         self.needsReview = needsReview
+        self.originalEnglish = originalEnglish
     }
 }
 
@@ -22,6 +25,11 @@ public extension Array where Element == SentencePair {
     mutating func mergeWithNext(_ id: UUID) {
         guard let i = firstIndex(where: { $0.id == id }), i + 1 < count else { return }
         let next = remove(at: i + 1)
+        if self[i].originalEnglish != nil || next.originalEnglish != nil {
+            self[i].originalEnglish = TextJoiner.join(
+                [self[i].originalEnglish ?? self[i].english, next.originalEnglish ?? next.english], language: .english
+            )
+        }
         self[i].english = TextJoiner.join([self[i].english, next.english], language: .english)
         self[i].chinese = TextJoiner.join([self[i].chinese, next.chinese], language: .chinese)
         self[i].needsReview = false
@@ -40,7 +48,18 @@ public extension Array where Element == SentencePair {
                 chinese: row < zh.count ? zh[row] : ""
             )
         }
+        let original = self[i]
         replaceSubrange(i...i, with: replacement)
+        if replacement.count == 1, self[i].english == original.english {
+            self[i].originalEnglish = original.originalEnglish
+        }
+    }
+
+    /// 放棄 AI 修正，改回辨識原文。
+    mutating func restoreOriginal(_ id: UUID) {
+        guard let i = firstIndex(where: { $0.id == id }), let original = self[i].originalEnglish else { return }
+        self[i].english = original
+        self[i].originalEnglish = nil
     }
 
     private static func nonEmptyLines(_ text: String) -> [String] {

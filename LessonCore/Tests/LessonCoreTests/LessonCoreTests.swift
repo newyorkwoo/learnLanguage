@@ -36,10 +36,11 @@ final class LessonCoreTests: XCTestCase {
             line("one", 0.05, 0.20), line("four", 0.55, 0.20),
             line("two", 0.05, 0.23), line("five", 0.55, 0.23),
             line("three.", 0.05, 0.26), line("six.", 0.55, 0.26),
+            line("footer across the page", 0.05, 0.40, 0.8), line("last", 0.05, 0.43, 0.8),
         ]
         XCTAssertEqual(
             PageLayout.readingOrder(lines).flatMap { $0 }.map(\.text),
-            ["A Title", "one", "two", "three.", "four", "five", "six."]
+            ["A Title", "one", "two", "three.", "four", "five", "six.", "footer across the page", "last"]
         )
     }
 
@@ -154,11 +155,117 @@ final class LessonCoreTests: XCTestCase {
         XCTAssertEqual(pairs[0].id, id)
     }
 
+    // MARK: AI 校對
+
+    func testGuardAcceptsScanFixesOnly() {
+        func check(_ a: String, _ b: String) -> String? { CorrectionGuard.accepted(original: a, proposed: b) }
+        XCTAssertEqual(check("A night rnarket in Tainan.", "A night market in Tainan."), "A night market in Tainan.")
+        XCTAssertEqual(check("\"Can I take a 1ook?\" she said.", "Can I take a look?\" she said."), "\"Can I take a look?\" she said.")
+        XCTAssertEqual(check("It took 3O years.", "It took 30 years."), "It took 30 years.")
+        XCTAssertNil(check("It took 30 years.", "It took 13 years."))
+        XCTAssertNil(check("It is fine.", "It is fine."))
+        XCTAssertNil(check("\"Go.\"", "Go"))
+        XCTAssertNil(check("He was happy to see her.", "He felt delighted when she finally arrived."))
+        XCTAssertNil(check("Hello there.", ""))
+        XCTAssertNil(check("A house near the sea.", "A house by the sea."))
+        XCTAssertNil(check("\"What?\" asked Amy.", "'What?' asked Amy."))
+        XCTAssertNil(check("It is here.", "It was here now."))
+        XCTAssertEqual(check("Arny lives near the sea.", "Amy lives by the sea."), "Amy lives near the sea.")
+        XCTAssertEqual(check("We dont know ifhe came.", "We don't know if he came."), "We don't know if he came.")
+        XCTAssertEqual(check("lt was hot.", "It was hot."), "It was hot.")
+    }
+
+    private struct FakeModel: ProofreadingModel {
+        var good: Set<String>
+        func correct(english: String, chinese: String) async -> String? { english.replacingOccurrences(of: "rn", with: "m") }
+        func matches(english: String, chinese: String) async -> Bool? {
+            english == "Unknown." ? nil : good.contains(english + "|" + chinese)
+        }
+    }
+
+    func testProofreadMovesMisplacedSentenceAndKeepsOriginal() async throws {
+        let model = FakeModel(good: ["A market.|市場。", "B. C.|乙。丙。", "E.|戊。"])
+        let result = try await PairProofreader(model: model).proofread([
+            SentencePair(english: "A rnarket.", chinese: "市場。乙。"),
+            SentencePair(english: "B. C.", chinese: "丙。"),
+            SentencePair(english: "Unknown.", chinese: "丁。"),
+            SentencePair(english: "E.", chinese: "戊。", needsReview: true),
+            SentencePair(english: "F.", chinese: "己錯。"),
+        ])
+        XCTAssertEqual(result.pairs.map(\.english), ["A market.", "B. C.", "Unknown.", "E.", "F."])
+        XCTAssertEqual(result.pairs.map(\.chinese), ["市場。", "乙。丙。", "丁。", "戊。", "己錯。"])
+        XCTAssertEqual(result.pairs.map(\.needsReview), [false, false, false, false, true])
+        XCTAssertEqual(result.pairs[0].originalEnglish, "A rnarket.")
+        XCTAssertEqual(result.uncheckedCount, 1)
+        var pairs = result.pairs
+        pairs.restoreOriginal(pairs[0].id)
+        XCTAssertEqual(pairs[0].english, "A rnarket.")
+        XCTAssertNil(pairs[0].originalEnglish)
+    }
+
+    func testObviousRoles() {
+        for text in ["42", "Unit 3 Food Around the World", "LESSON 5", "第三課 世界美食", "www.example.com", "Copyright 2025 Sunny Co.",
+                     "版權所有，翻印必究", "(A) Taipei (B) Tainan (C) Hualien", "Page 12",
+                     "1. Where did Amy go?", "Ben ______ (look) for his key.", "Listen and read. Track 12"] {
+            XCTAssertEqual(PageSorter.obviousRole(text), .clutter, text)
+        }
+        for text in ["stand (n.) 攤位", "crowded [ˋkraudɪd] adj. 擁擠的", "worth it phr. 值得", "3. pointed /ˈpɔɪntɪd/ 指著", "line n.隊伍"] {
+            XCTAssertEqual(PageSorter.obviousRole(text), .vocabulary, text)
+        }
+        for text in ["A Day at the Night Market", "\"Beef soup!\" he said.", "Unit 3 was the hardest one.", "I have 2 dogs.", "A boy met Bob.",
+                     "夜市的一天", "第一課讓他印象深刻。", "He is in room B.", "I go.", "In a small town", "Tom: Hi, Lisa."] {
+            XCTAssertNil(PageSorter.obviousRole(text), text)
+        }
+    }
+
+    func testNotesHeadingsAndBilingualLines() {
+        for text in ["NOTE: Use \"be going to\" for plans.", "had been + V-ing 是過去完成進行式", "文法：Without + 名詞"] {
+            XCTAssertEqual(PageSorter.obviousRole(text), .note, text)
+        }
+        for text in ["Vocabulary 單字", "語言註記", "Grammar Focus", "Reading Comprehension", "Exercise"] {
+            XCTAssertEqual(PageSorter.obviousRole(text), .clutter, text)
+        }
+        XCTAssertEqual(PageSorter.splitBilingual("Save the Bees 拯救蜜蜂"), ["Save the Bees", "拯救蜜蜂"])
+        XCTAssertEqual(PageSorter.splitBilingual("I am happy. 我很開心。"), ["I am happy.", "我很開心。"])
+        XCTAssertEqual(PageSorter.splitBilingual("Tom Smith 去了台南。"), ["Tom Smith 去了台南。"])
+        XCTAssertEqual(PageSorter.splitBilingual("Amy 和弟弟"), ["Amy 和弟弟"])
+    }
+
+    private struct FakeSorter: BlockClassifier, ProofreadingModel {
+        func role(of block: String, page: [String]?) async -> BlockRole? {
+            if block.hasPrefix("Doubtful") { return page == nil ? .passage : .clutter }
+            if block.hasPrefix("Drop") { return .clutter }
+            if block.hasPrefix("文法") { return .note }
+            return block.hasPrefix("Unsure") ? nil : .passage
+        }
+        func correct(english: String, chinese: String) async -> String? { english.replacingOccurrences(of: "rn", with: "m") }
+        func matches(english: String, chinese: String) async -> Bool? { false }
+    }
+
+    func testSorterSeparatesRoles() async {
+        let page = "Unit 1\nA rnan came. He sat.\n一個男人來了，Amy 坐下。\nDrop this\nDoubtful one. But real.\nman (n.) 男人\n文法：過去式\nUnsure line\n7"
+        let result = await PageSorter(model: FakeSorter()).sort(page)
+        XCTAssertEqual(result.english, ["A man came. He sat.", "Doubtful one. But real.", "Unsure line"])
+        XCTAssertEqual(result.chinese, ["一個男人來了，Amy 坐下。"])
+        XCTAssertEqual(result.vocabulary, ["man (n.) 男人"])
+        XCTAssertEqual(result.notes, ["文法：過去式"])
+        XCTAssertEqual(result.removed, ["Unit 1", "Drop this", "7"])
+        XCTAssertEqual(result.corrections, [.init(original: "A rnan came.", corrected: "A man came.")])
+        let offline = await PageSorter(model: nil).sort(page)
+        XCTAssertEqual(offline.chinese, ["一個男人來了，Amy 坐下。"])
+        XCTAssertEqual(offline.vocabulary, ["man (n.) 男人"])
+    }
+
+    func testOldSavedPairsStillDecode() throws {
+        let json = #"[{"id":"5E3C1B1A-0000-4000-8000-000000000000","english":"A.","chinese":"甲。","needsReview":false}]"#
+        XCTAssertNil(try JSONDecoder().decode([SentencePair].self, from: Data(json.utf8))[0].originalEnglish)
+    }
+
     // MARK: 影像 → 對照（真實執行 Vision）
 
     func testRecognizeAndAlignRenderedPages() async throws {
-        let en = try await TextRecognizer.recognize(render(english, font: "Georgia"), language: .english)
-        let zh = try await TextRecognizer.recognize(render(chinese, font: "PingFang TC"), language: .chinese)
+        let en = try await TextRecognizer.recognize(render(english, font: "Georgia"))
+        let zh = try await TextRecognizer.recognize(render(chinese, font: "PingFang TC"))
         print("OCR-EN:\n\(en)\nOCR-ZH:\n\(zh)")
         let pairs = SentenceAligner.align(
             english: SentenceSplitter.split(en, language: .english),
