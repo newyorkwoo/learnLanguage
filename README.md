@@ -7,7 +7,7 @@ iPhone／iPad 的英文閱讀 App。拍下英文課文與中文翻譯，自動�
 ## 安裝到裝置
 
 1. 用 Xcode 開啟 `LearnEnglish.xcodeproj`。
-2. 在 target 的 Signing & Capabilities 選擇你的 Team，並把 Bundle Identifier 改成自己的（目前是 `com.example.LearnEnglish`）。
+2. 在 target 的 Signing & Capabilities 選擇你的 Team，Bundle Identifier 是 `com.newyorkwoo.learnLanguage`，用其他 Apple 帳號安裝時請改成自己的。
 3. 接上 iPhone 或 iPad，按 Run。
 
 第一次產生對照時，系統可能會詢問是否下載英文與中文翻譯語言。下載後可離線使用；不下載也能用，但對齊較不準。
