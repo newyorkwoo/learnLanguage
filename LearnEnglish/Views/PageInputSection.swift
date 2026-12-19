@@ -3,6 +3,14 @@ import PhotosUI
 import SwiftUI
 import VisionKit
 
+/// 開啟相機的請求。由編輯頁統一呈現：掛在 Form 的 Section 上會套用到每一列，
+/// 同時開啟多個相機而互相關閉。
+struct CameraRequest: Identifiable {
+    let id = UUID()
+    let onFinish: ([UIImage]) -> Void
+    let onError: (Error) -> Void
+}
+
 /// 一種語言的輸入區：拍照或選照片，辨識後可直接修改文字。
 struct PageInputSection: View {
     let title: String
@@ -10,8 +18,8 @@ struct PageInputSection: View {
     @Binding var text: String
     /// 進行中的辨識數量，與另一個輸入區共用。
     @Binding var recognizing: Int
+    @Binding var camera: CameraRequest?
 
-    @State private var showsCamera = false
     @State private var photos: [PhotosPickerItem] = []
     @State private var isWorking = false
     @State private var message: String?
@@ -20,7 +28,7 @@ struct PageInputSection: View {
         Section {
             HStack(spacing: 12) {
                 if VNDocumentCameraViewController.isSupported {
-                    Button { showsCamera = true } label: {
+                    Button { openCamera() } label: {
                         Label("拍照", systemImage: "camera").frame(maxWidth: .infinity)
                     }
                 }
@@ -31,6 +39,11 @@ struct PageInputSection: View {
             .buttonStyle(.bordered)
             .controlSize(.large)
             .disabled(isWorking)
+            .onChange(of: photos) { _, items in
+                guard !items.isEmpty else { return }
+                photos = []
+                Task { await load(items) }
+            }
 
             if isWorking {
                 HStack(spacing: 8) {
@@ -61,21 +74,14 @@ struct PageInputSection: View {
                 if !text.isEmpty { Button("清除") { text = "" }.font(.caption).disabled(isWorking) }
             }
         }
-        .fullScreenCover(isPresented: $showsCamera) {
-            DocumentCamera { images in
-                showsCamera = false
-                guard !images.isEmpty else { return }
-                Task { await recognize(images) }
-            } onError: { error in
-                showsCamera = false
-                message = "無法使用相機：\(error.localizedDescription)"
-            }
-            .ignoresSafeArea()
-        }
-        .onChange(of: photos) { _, items in
-            guard !items.isEmpty else { return }
-            photos = []
-            Task { await load(items) }
+    }
+
+    private func openCamera() {
+        camera = CameraRequest { images in
+            guard !images.isEmpty else { return }
+            Task { await recognize(images) }
+        } onError: { error in
+            message = "無法使用相機：\(error.localizedDescription)"
         }
     }
 

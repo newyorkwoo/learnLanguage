@@ -15,6 +15,7 @@ struct LessonEditorView: View {
     @State private var chinese: String
     @State private var recognizing = 0
     @State private var isAligning = false
+    @State private var camera: CameraRequest?
     @State private var translationConfig: TranslationSession.Configuration?
 
     init(lesson: Lesson?, onSave: @escaping (Lesson) -> Void = { _ in }) {
@@ -35,8 +36,8 @@ struct LessonEditorView: View {
                 Section("標題") {
                     TextField("未填寫時使用課文第一句", text: $title)
                 }
-                PageInputSection(title: "英文原文", language: .english, text: $english, recognizing: $recognizing)
-                PageInputSection(title: "中文翻譯", language: .chinese, text: $chinese, recognizing: $recognizing)
+                PageInputSection(title: "英文原文", language: .english, text: $english, recognizing: $recognizing, camera: $camera)
+                PageInputSection(title: "中文翻譯", language: .chinese, text: $chinese, recognizing: $recognizing, camera: $camera)
                 Section {
                 } footer: {
                     Text(lesson == nil
@@ -60,6 +61,16 @@ struct LessonEditorView: View {
                     }
                 }
             }
+        }
+        .fullScreenCover(item: $camera) { request in
+            DocumentCamera { images in
+                camera = nil
+                request.onFinish(images)
+            } onError: { error in
+                camera = nil
+                request.onError(error)
+            }
+            .ignoresSafeArea()
         }
         .interactiveDismissDisabled(isAligning || !english.isBlank || !chinese.isBlank)
         .translationTask(translationConfig) { session in
